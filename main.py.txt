@@ -1,0 +1,22 @@
+# main.py
+from bot_sui import prediccion_sui
+from telegram.ext import Application, CommandHandler
+
+TOKEN = "TU_TOKEN_AQUI"
+
+async def start(update, context):
+    await update.message.reply_text("Hola! Soy el bot SUI/USD. Usa /prediccion para obtener la predicción.")
+
+async def prediccion(update, context):
+    import io, sys
+    buffer = io.StringIO()
+    sys.stdout = buffer
+    prediccion_sui()
+    sys.stdout = sys.__stdout__
+    await update.message.reply_text(buffer.getvalue())
+
+app = Application.builder().token(TOKEN).build()
+app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("prediccion", prediccion))
+
+app.run_polling()

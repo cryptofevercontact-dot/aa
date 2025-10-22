@@ -1,0 +1,89 @@
+# bot_sui.py
+import yfinance as yf
+import pandas as pd
+import numpy as np
+
+def prediccion_sui():
+    print("⏳ Descargando datos reales de SUI/USD...")
+    
+    # Descargar datos históricos
+    data = yf.download("SUI-USD", period="max", interval="1h", auto_adjust=True)
+
+    # Detectar automáticamente columna de precio
+    possible_cols = ["Close", "Adj Close", "Price", "Last"]
+    price_col = None
+    for col in data.columns:
+        if col in possible_cols:
+            price_col = col
+            break
+
+    if price_col is None:
+        numeric_cols = data.select_dtypes(include=np.number).columns
+        if len(numeric_cols) == 0:
+            raise ValueError("No hay ninguna columna de precio en los datos")
+        price_col = numeric_cols[0]
+
+    # Limpiar datos
+    data = data[data[price_col] > 0].dropna(subset=[price_col])
+    if data.empty:
+        raise ValueError("No se descargaron datos válidos.")
+
+    last_price = float(data[price_col].iloc[-1])
+    print(f"✅ Último precio: ${last_price:.2f}, Velas horarias: {len(data)}")
+
+    # Log-retornos
+    prices = data[price_col].values
+    logr = np.diff(np.log(prices))
+
+    # Estados discretos
+    states = pd.qcut(logr, q=5, labels=False, duplicates="drop") + 1
+    num_states = len(np.unique(states))
+
+    # Matriz de transición
+    P = np.zeros((num_states, num_states))
+    for i in range(len(states)-1):
+        P[states[i]-1, states[i+1]-1] += 1
+    P = P / P.sum(axis=1, keepdims=True)
+
+    # Medias de retorno
+    mu_j = [logr[states==k].mean() for k in range(1, num_states+1)]
+
+    # Predicción 1 paso
+    current_state = states[-1]
+    p_up = sum(P[current_state-1, np.array(mu_j)>0])
+    p_down = sum(P[current_state-1, np.array(mu_j)<0])
+    expect_r = np.dot(P[current_state-1], mu_j)
+    conf = P[current_state-1].max()
+    entropy = -(P[current_state-1]*np.log2(P[current_state-1]+1e-10)).sum()
+
+    action = "HOLD"
+    if expect_r > 0.001:
+        action = "BUY"
+    elif expect_r < -0.001:
+        action = "SELL"
+
+    # Monte Carlo 7 días
+    n_days = 7
+    n_sim = 1000
+    sigma = np.std(logr)
+    mc_returns = np.zeros((n_sim, n_days))
+    for s in range(n_sim):
+        st = current_state-1
+        for d in range(n_days):
+            st = np.random.choice(num_states, p=P[st])
+            mc_returns[s,d] = mu_j[st] + np.random.normal(0, sigma)
+
+    percentiles = np.percentile(mc_returns, [5,50,95], axis=0)
+
+    # Output
+    print("\n📈 Predicción SUI/USD - Próximos 7 días (Monte Carlo)")
+    print("Día | Peor caso (5%) | Escenario medio (50%) | Mejor caso (95%)")
+    for i in range(n_days):
+        print(f"{i+1:>3} | {percentiles[0,i]*100:>7.2f}% | {percentiles[1,i]*100:>7.2f}% | {percentiles[2,i]*100:>7.2f}%")
+
+    print("\n=== Estado actual y predicción 1 paso ===")
+    print(f"Estado actual: {current_state}")
+    print(f"Probabilidad subida: {p_up*100:.1f}%, probabilidad bajada: {p_down*100:.1f}%")
+    print(f"Retorno esperado: {expect_r*100:.3f}%")
+    print(f"Confianza: {conf*100:.1f}%, Entropía: {entropy:.3f}")
+    print(f"🎯 Acción sugerida: {action}")
